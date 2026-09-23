@@ -9,6 +9,8 @@ const char* ssid = "YOUR_WIFI_SSID";
 const char* password = "YOUR_WIFI_PASSWORD";
 
 #define PART_BOUNDARY "123456789000000000000987654321"
+static const char* _STREAM_BOUNDARY = "\r\n--" PART_BOUNDARY "\r\n";
+static const char* _STREAM_PART = "Content-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n";
 
 // CAMERA_MODEL_AI_THINKER Pins
 #define PWDN_GPIO_NUM     32
@@ -35,7 +37,7 @@ static esp_err_t stream_handler(httpd_req_t *req) {
   esp_err_t res = ESP_OK;
   size_t _jpg_buf_len = 0;
   uint8_t * _jpg_buf = NULL;
-  char * part_buf[64];
+  char part_buf[64];
 
   res = httpd_resp_set_type(req, "multipart/x-mixed-replace;boundary=" PART_BOUNDARY);
   if (res != ESP_OK) {
@@ -62,14 +64,14 @@ static esp_err_t stream_handler(httpd_req_t *req) {
       }
     }
     if (res == ESP_OK) {
-      size_t hlen = snprintf((char *)part_buf, 64, "_ignore_this_\r\n--%s\r\nContent-Type: image/jpeg\r\nContent-Length: %u\r\n\r\n", PART_BOUNDARY, _jpg_buf_len);
-      res = httpd_resp_send_chunk(req, (const char *)part_buf, hlen);
+      res = httpd_resp_send_chunk(req, _STREAM_BOUNDARY, strlen(_STREAM_BOUNDARY));
+    }
+    if (res == ESP_OK) {
+      size_t hlen = snprintf(part_buf, sizeof(part_buf), _STREAM_PART, (unsigned int)_jpg_buf_len);
+      res = httpd_resp_send_chunk(req, part_buf, hlen);
     }
     if (res == ESP_OK) {
       res = httpd_resp_send_chunk(req, (const char *)_jpg_buf, _jpg_buf_len);
-    }
-    if (res == ESP_OK) {
-      res = httpd_resp_send_chunk(req, "\r\n", 2);
     }
     if (fb) {
       esp_camera_fb_return(fb);
@@ -104,7 +106,7 @@ void startCameraServer() {
 
 void setup() {
   Serial.begin(115200);
-  Serial.setDebugOutput(true);
+  Serial.setDebugOutput(false); // Keep serial quiet so WiFi debug spam doesn't bury the IP address
   Serial.println();
 
   camera_config_t config;
@@ -136,11 +138,13 @@ void setup() {
 
   esp_err_t err = esp_camera_init(&config);
   if (err != ESP_OK) {
-    Serial.printf("Camera init failed with error 0x%x", err);
-    return;
+    Serial.printf("Camera init failed with error 0x%x, restarting...\n", err);
+    delay(1000);
+    ESP.restart();
   }
 
   WiFi.begin(ssid, password);
+  WiFi.setSleep(false); // WiFi power saving adds a lot of stream latency
   while (WiFi.status() != WL_CONNECTED) {
     delay(500);
     Serial.print(".");
